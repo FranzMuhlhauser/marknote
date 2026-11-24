@@ -313,8 +313,8 @@ ipcMain.handle('file:read', async (_event, filePath: string) => {
 })
 
 // Lee una imagen o video local y lo devuelve como data URL para poder
-// incrustarlo en el editor. Las rutas relativas se resuelven contra el
-// directorio del documento (baseDir) o, en su defecto, contra el workspace;
+// incrustarlo en el editor. Las rutas relativas se resuelven contra la carpeta
+// del documento (docPath = ruta del .md) o, en su defecto, contra el workspace;
 // las absolutas de Windows (C:/...) o file:// se usan tal cual. Devuelve null
 // si la extensión no es de medio soportado o el archivo no existe.
 const MEDIA_MIME: Record<string, string> = {
@@ -323,25 +323,40 @@ const MEDIA_MIME: Record<string, string> = {
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogg': 'video/ogg', '.mov': 'video/quicktime'
 }
 
-ipcMain.handle('file:readMedia', async (_event, filePath: unknown, baseDir?: unknown) => {
+ipcMain.handle('file:readMedia', async (_event, filePath: unknown, docPath?: unknown) => {
   if (typeof filePath !== 'string' || !filePath.trim()) return null
   // Normaliza file:///C:/... y file://C:/... a C:/... (rutas absolutas Windows)
   let p = filePath.trim().replace(/^file:\/\/\/?/, '')
   if (!isAbsolute(p)) {
-    const base = typeof baseDir === 'string' && isAbsolute(baseDir) ? baseDir : getWorkspaceFolder()
+    // docPath suele ser la ruta del .md activo: la base es su carpeta. Se
+    // acepta también un directorio (llamadas antiguas) para no romper nada.
+    let base: string | null = null
+    if (typeof docPath === 'string' && isAbsolute(docPath)) {
+      base = isMarkdownPath(docPath) ? dirname(docPath) : docPath
+    } else {
+      base = getWorkspaceFolder()
+    }
     if (!base) return null
     p = resolve(base, p)
   }
-  // eslint-disable-next-line no-control-regex -- se rechazan rutas con NUL a propósito
-  if (!/^[^\x00]+$/.test(p)) return null
-  const mime = MEDIA_MIME[extname(p).toLowerCase()]
-  if (!mime) return null
-  try {
-    const data = await readFile(p)
-    return `data:${mime};base64,${data.toString('base64')}`
-  } catch {
-    return null
+  // Los documentos antiguos guardaban el espacio como %20 en el destino de la
+  // imagen (CommonMark no admite espacios). Se decodifica para buscar en disco y,
+  // si no aparece, se reintenta con la ruta literal — cubre nombres con "%20"
+  // reales en el archivo. Los documentos nuevos usan la ruta con espacios tal cual.
+  const candidates = p.includes('%20') ? [p.replace(/%20/g, ' '), p] : [p]
+  for (const candidate of candidates) {
+    // eslint-disable-next-line no-control-regex -- se rechazan rutas con NUL a propósito
+    if (!/^[^\x00]+$/.test(candidate)) continue
+    const mime = MEDIA_MIME[extname(candidate).toLowerCase()]
+    if (!mime) continue
+    try {
+      const data = await readFile(candidate)
+      return `data:${mime};base64,${data.toString('base64')}`
+    } catch {
+      // Ausente o ilegible: se prueba el siguiente candidato.
+    }
   }
+  return null
 })
 
 // Escribe un medio embebido (base64) en la carpeta <doc>.assets junto al .md

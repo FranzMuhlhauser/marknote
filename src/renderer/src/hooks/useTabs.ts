@@ -1,7 +1,6 @@
 import { useState, useCallback, useRef } from 'react'
 import { htmlToMd, mdToHtml } from '../utils/markdown'
 import { materializeMedia, countMissingLocalMedia } from '../utils/mediaAssets'
-import { setCurrentDocDir, dirOfPath } from '../utils/currentDoc'
 import { MEDIA_RETRY_EVENT } from './useMediaSrc'
 import { getTabTitle, type TabInfo } from '../components/TabBar'
 import { showToast } from '../utils/tableParser'
@@ -67,8 +66,10 @@ export function useTabs({
     const ed = editorRef.current
     if (!ed) return
     switchingTab.current = true
-    // Las rutas relativas de medios del .md se resuelven contra su directorio.
-    setCurrentDocDir(tab.filePath ? dirOfPath(tab.filePath) : null)
+    // Las rutas relativas de medios se resuelven contra la carpeta del propio
+    // .md (ver DocContext): se fija antes de cargar el contenido para que los
+    // node views la lean al montarse.
+    ed.storage.docContext.path = tab.filePath
     const html = mdToHtml(tab.content)
     ed.commands.setContent(html)
     // Asegura párrafos navegables alrededor de medios que queden pegados a un
@@ -167,8 +168,11 @@ export function useTabs({
       const savedPath = result.path ?? targetPath
       if (isActive) {
         setSourceText(markdown)
+        // La ruta del .md debe estar disponible antes de actualizar los nodos:
+        // sus node views resuelven los medios relativos contra ella.
+        const ed = editorRef.current
+        if (ed) ed.storage.docContext.path = savedPath
         applyMediaReplacements(replacements)
-        setCurrentDocDir(dirOfPath(savedPath))
         // Reintenta los medios que seguían rotos: si este guardado recreó sus
         // archivos (p. ej. al reemplazar la imagen), los placeholders desaparecen solos.
         window.dispatchEvent(new Event(MEDIA_RETRY_EVENT))
@@ -181,7 +185,7 @@ export function useTabs({
       // guardado (activo o en segundo plano): detecta rutas cuyo archivo ya no
       // existe —p. ej. carpeta <doc>.assets borrada— para que puedan recuperarse
       // con «Reemplazar» desde el placeholder del editor.
-      const missingMedia = await countMissingLocalMedia(markdown, dirOfPath(savedPath))
+      const missingMedia = await countMissingLocalMedia(markdown, savedPath)
       if (missingMedia > 0) {
         const docName = savedPath.split(/[/\\]/).pop()
         showToast(missingMedia === 1

@@ -10,6 +10,22 @@ const md = new MarkdownIt({ html: true, linkify: true, typographer: true })
 // los marca como "blank" (textContent vacío) y su blankRule —que tiene
 // prioridad sobre cualquier addRule— los descartaría silenciosamente. Por eso
 // se enchufan a blankReplacement en lugar de registrarse como reglas.
+
+// Codifica el espacio como %20 en un destino de enlace Markdown. Ya no se usa
+// para serializar imágenes (siempre salen como <img>), pero sigue siendo
+// necesario al materializar medios embebidos que estén en sintaxis Markdown
+// legada: CommonMark descarta `![alt](ruta con espacios)` y la imagen se
+// perdería al reabrir. Idempotente (no produce %2520) y no toca
+// data:/blob:/http(s).
+export function encodeMdDest(src: string): string {
+  if (!src || /^(data:|blob:|https?:)/i.test(src)) return src
+  return src.replace(/ /g, '%20')
+}
+
+// Las imágenes se serializan siempre como HTML: dentro de un atributo
+// entrecomillado los espacios de la ruta no rompen nada y se evita por
+// completo la restricción de CommonMark que descartaba los destinos con
+// espacios. El parseHTML del nodo image ya acepta <img>.
 function imageReplacement(node: any): string {
   const src = node.getAttribute('src') || ''
   if (!src) return ''
@@ -18,11 +34,6 @@ function imageReplacement(node: any): string {
   const width = node.getAttribute('width')
   const height = node.getAttribute('height')
   const align = node.getAttribute('align')
-  // Sin tamaño/alineación personalizados: Markdown estándar.
-  if (!width && !height && (!align || align === 'center')) {
-    return `\n\n![${alt}](${src}${title ? ` "${title}"` : ''})\n\n`
-  }
-  // Con personalización: HTML (el parseHTML del nodo image acepta <img>).
   const attrs = [`src="${src}"`, `alt="${alt}"`]
   if (title) attrs.push(`title="${title}"`)
   if (width) attrs.push(`width="${width}"`)

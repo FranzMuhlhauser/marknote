@@ -19,6 +19,7 @@ import { MathInline } from './MathInline'
 import { MathBlock } from './MathBlock'
 import { MermaidBlock } from './MermaidBlock'
 import { CurrentLineHighlight } from './CurrentLineHighlight'
+import { DocContext } from './DocContext'
 import { CodeBlock } from './CodeBlock'
 import { ResizableImage } from './ResizableImage'
 import { VideoBlock } from './VideoBlock'
@@ -153,6 +154,7 @@ export function getExtensions() {
     SlashCommand,
     BoldItalic,
     CurrentLineHighlight,
+    DocContext,
     TableSort
   ]
 }

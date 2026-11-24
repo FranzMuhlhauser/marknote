@@ -14,7 +14,7 @@ interface FileAPI {
   openFolder: () => Promise<string | null>
   listFiles: (folderPath: string) => Promise<{ name: string; path: string }[]>
   readFile: (filePath: string) => Promise<string>
-  readMedia: (filePath: string, baseDir?: string) => Promise<string | null>
+  readMedia: (filePath: string, docPath?: string) => Promise<string | null>
   saveAsset: (args: { mdPath: string; fileName: string; dataBase64: string }) => Promise<string | null>
   writeFile: (filePath: string, content: string) => Promise<SaveResult>
   onUpdateStatus: (callback: (status: string, payload?: any) => void) => void

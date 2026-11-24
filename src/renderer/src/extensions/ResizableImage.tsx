@@ -114,7 +114,10 @@ function ImageComponent({ node, updateAttributes }: any) {
   // es lo que se escribe en el .md al guardar. Si el archivo no existe en
   // disco, el estado 'missing' muestra el placeholder de recuperación.
   const isLocalPath = !!src && !/^(https?:|data:|blob:)/i.test(src)
-  const { status, dataUrl: resolvedSrc, retry } = useResolvedMediaSrc(src, isLocalPath)
+  // Ruta del .md activo guardada en el editor (ver DocContext): base para
+  // resolver las rutas relativas en el proceso principal.
+  const docPath = editor?.storage?.docContext?.path ?? null
+  const { status, dataUrl: resolvedSrc, retry } = useResolvedMediaSrc(src, isLocalPath, docPath)
   // Las URLs remotas las carga el <img> por su cuenta: el fallo se detecta con
   // onError (durante la resolución IPC no se escucha, para no marcar error por
   // el src relativo temporal).

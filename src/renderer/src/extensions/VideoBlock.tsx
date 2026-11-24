@@ -65,7 +65,7 @@ export const VideoBlock = Node.create({
   }
 })
 
-function VideoComponent({ node, updateAttributes }: any) {
+function VideoComponent({ node, updateAttributes, editor }: any) {
   const [editingSource, setEditingSource] = useState(false)
   const [sourceInput, setSourceInput] = useState(node.attrs.src || '')
   const [editingSize, setEditingSize] = useState(false)
@@ -80,7 +80,10 @@ function VideoComponent({ node, updateAttributes }: any) {
   // Si el archivo no existe en disco, el estado 'missing' muestra el
   // placeholder de recuperación (ver useResolvedMediaSrc).
   const isLocalPath = !!src && type !== 'youtube' && !/^(https?:|data:|blob:)/i.test(src)
-  const { status, dataUrl: resolvedSrc, retry } = useResolvedMediaSrc(src, isLocalPath)
+  // Ruta del .md activo guardada en el editor (ver DocContext): base para
+  // resolver las rutas relativas en el proceso principal.
+  const docPath = editor?.storage?.docContext?.path ?? null
+  const { status, dataUrl: resolvedSrc, retry } = useResolvedMediaSrc(src, isLocalPath, docPath)
   const mediaMissing = status === 'missing'
 
   const handleReplaceMedia = useCallback(() => {

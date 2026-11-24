@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getCurrentDocDir } from '../utils/currentDoc'
 
 export type MediaSrcState = 'native' | 'loading' | 'ok' | 'missing'
 
@@ -11,10 +10,12 @@ export const MEDIA_RETRY_EVENT = 'marknote:media-retry'
 // data:/blob:/http(s) cargan solos ('native'); las rutas locales (relativas
 // al .md o absolutas) se resuelven vía IPC a una data URL solo para
 // visualizarlas — el atributo src del nodo conserva siempre la ruta original.
+// docPath es la ruta del .md activo: el proceso principal resuelve las rutas
+// relativas contra su propia carpeta, sin depender de un directorio global.
 // Si readMedia devuelve null el archivo no existe: estado 'missing', que
 // habilita el placeholder con Reemplazar/Reintentar. Antes este intento era
 // único por cambio de src y un fallo dejaba el nodo roto para siempre.
-export function useResolvedMediaSrc(src: string, isLocalPath: boolean): {
+export function useResolvedMediaSrc(src: string, isLocalPath: boolean, docPath: string | null): {
   status: MediaSrcState
   dataUrl: string | null
   retry: () => void
@@ -34,7 +35,7 @@ export function useResolvedMediaSrc(src: string, isLocalPath: boolean): {
     }
     let cancelled = false
     setStatus('loading')
-    window.api.readMedia(src, getCurrentDocDir() ?? undefined).then(result => {
+    window.api.readMedia(src, docPath ?? undefined).then(result => {
       if (cancelled) return
       if (result) {
         setDataUrl(result)
@@ -45,7 +46,7 @@ export function useResolvedMediaSrc(src: string, isLocalPath: boolean): {
       }
     })
     return () => { cancelled = true }
-  }, [src, isLocalPath, retryTick])
+  }, [src, isLocalPath, docPath, retryTick])
 
   useEffect(() => {
     const handler = () => {

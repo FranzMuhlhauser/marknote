@@ -4061,6 +4061,109 @@ Se conservan `Tab` (`sinkListItem`) y `Shift-Tab` (`liftListItem`) del nodo orig
 - `markdown.ts`, `tableParser.ts`, resto de `extensions/*` — sin cambios.
 - Proceso principal y preload — sin cambios.
 
+---
+
+## P17 — Imágenes en documentos con espacios en el nombre (2026-11-17)
+
+### Estado
+
+✅ **Resuelto** (2026-11-23) — las imágenes se guardan como `<img>` y los medios relativos se resuelven contra la ruta del propio `.md`.
+
+### Solución final (diseño A + B)
+
+El bug tenía **dos causas independientes**: el contador del toast estaba invertido y la serialización Markdown rompía las rutas con espacios. Se corrigieron ambas y, además, se hizo determinista la resolución de medios:
+
+- **A — Las imágenes se serializan siempre como `<img src="…">`**, nunca como `![alt](ruta)`. Dentro de un atributo entrecomillado los espacios no rompen el parseo: desaparece la restricción de CommonMark y el `%20` del flujo normal. El nodo `image` ya aceptaba `<img>` en `parseHTML`.
+- **B — Los medios se resuelven contra la ruta del `.md`**, no contra un directorio global: la ruta del documento vive en el editor (extensión `DocContext`) y `file:readMedia` calcula `dirname(docPath)` en el proceso principal. Una sola fuente de verdad, sin `getCurrentDocDir()`.
+
+Flujo resultante: insertar imagen → guardar escribe `<doc>.assets/image-1.png` y el `.md` referencia `<img src="…/image-1.png">` con espacios tal cual → al reabrir, el node view pide `readMedia(src, docPath)` y el proceso principal resuelve contra la carpeta del `.md` → se ve.
+
+### Evidencia del diagnóstico (2026-11-17 / 23)
+
+- El recientes (`marknote-recent`) mostró que `savedPath` era la ruta absoluta correcta, y `file:readMedia` devolvía la data URL de los tres assets (`OK`). Aun así, el toast decía 3.
+- Ejecutando el **módulo real del renderer en modo dev** (`countMissingLocalMedia` importado desde Vite) contra el **proceso principal real** y el markdown real del documento:
+  - antes del fix: con `docPath` o con el directorio → **3**;
+  - después del fix: **0**;
+  - con una referencia inexistente añadida → **1**.
+- El conteo coincidía siempre con el número de imágenes (1 → 1, 2 → 2, 3 → 3): señal de que se contaban los medios **encontrados**, no los ausentes.
+- En ese documento `image-3.png` **no existe**, pero solo aparece en líneas `!\[\](…)` que son texto escapado del bug original (no son medios parseables): no se cuentan.
+
+### Problema resuelto
+
+Al insertar una imagen y guardar en un documento cuyo nombre contiene espacios (p. ej. `2. Importacion de datos.md`), aparecía el toast «1 medio no encontrado en disco ("…"). Usa «Reemplazar» sobre su aviso en el editor» aunque el asset **sí** se escribía en disco, y al reabrir el documento la imagen no se renderizaba (sensación de "no la guarda"). Reproducible igual en Windows y Linux.
+
+### Causa raíz
+
+Dos fallos independientes:
+
+1. **Toast falso:** `countMissingLocalMedia()` hacía `.then(result => (result ? 1 : 0))`. `file:readMedia` devuelve la data URL cuando el archivo **existe** y `null` cuando falta, así que el contador sumaba **medios encontrados** y `performSave` lo presentaba como faltantes. Por eso el toast mostraba tantos «no encontrados» como imágenes tuviera el documento, aunque todas existieran. (El bug ya estaba en `HEAD`, no lo introdujo el rediseño).
+2. **Imagen invisible al reabrir:** CommonMark no admite espacios en el destino de un enlace. La ruta literal `2. Importacion de datos.assets/image-1.png` se serializaba como `![alt](…)` y markdown-it la descartaba como imagen → al reabrir quedaba texto plano o `!\[\](…)` escapado.
+
+`extractLocalMediaSrcs()` recortaba además la ruta en el primer espacio (capturaba `"2."`), lo que impedía verificar correctamente esos documentos legados; la extracción tolerante se conserva por compatibilidad.
+
+### Implementación
+
+- **`imageReplacement()`** (`markdown.ts`): emite siempre `<img …>` (con `width`/`height`/`align`/`title` si existen). `encodeMdDest()` se conserva solo para materializar medios embebidos que estén en sintaxis Markdown legada (`![alt](data:…)`).
+- **`materializeMedia()`** (`mediaAssets.ts`): escribe la ruta relativa **sin codificar** dentro de `<img src="…">` y solo aplica `%20` a las apariciones en Markdown legado.
+- **`DocContext`** (`extensions/DocContext.ts`, nueva): extensión mínima cuyo storage guarda la ruta del `.md` activo. `useTabs` la fija antes de cargar el contenido y antes de aplicar reemplazos de medios.
+- **`useResolvedMediaSrc(src, isLocalPath, docPath)`**: recibe la ruta del documento desde los node views de imagen/video y la envía a `readMedia`.
+- **`file:readMedia(filePath, docPath)`** (`main/index.ts`): resuelve las rutas relativas contra `dirname(docPath)` (acepta también un directorio por compatibilidad) y mantiene el fallback `%20` para documentos antiguos.
+- **`countMissingLocalMedia()`** (`mediaAssets.ts`): el predicado pasa a `result ? 0 : 1` — suma **ausencias**, no presencias.
+- **`extractLocalMediaSrcs()`**: se mantiene tolerante a `<…>`, espacios sin codificar, `<img>` y título opcional, para documentos guardados por versiones anteriores.
+- Se eliminó `utils/currentDoc.ts` (directorio global) y toda la instrumentación `[debug-*]`.
+
+### Archivos modificados
+
+| Archivo | Cambio |
+|---------|--------|
+| `src/renderer/src/utils/markdown.ts` | Imágenes siempre `<img>`; `encodeMdDest()` solo para Markdown legado. |
+| `src/renderer/src/utils/mediaAssets.ts` | Ruta sin codificar en `<img>`; `countMissingLocalMedia(markdown, docPath)` y predicado `result ? 0 : 1`. |
+| `src/renderer/src/extensions/DocContext.ts` | **Nuevo**: storage con la ruta del `.md` activo. |
+| `src/renderer/src/extensions/index.ts` | Registro de `DocContext`. |
+| `src/renderer/src/extensions/ResizableImage.tsx` | Pasa `docPath` a la resolución de medios. |
+| `src/renderer/src/extensions/VideoBlock.tsx` | Pasa `docPath` a la resolución de medios. |
+| `src/renderer/src/hooks/useMediaSrc.ts` | Recibe `docPath`; deja de usar el directorio global. |
+| `src/renderer/src/hooks/useTabs.ts` | Fija `docContext.path` al cargar/guardar; `countMissingLocalMedia(…, savedPath)`. |
+| `src/main/index.ts` | `file:readMedia` deriva la base de `dirname(docPath)`. |
+| `src/preload/index.ts`, `src/renderer/src/env.d.ts` | Renombre de parámetro `baseDir` → `docPath`. |
+| `src/renderer/src/utils/currentDoc.ts` | **Eliminado** (sin usos). |
+
+### Decisiones técnicas
+
+| Decisión | Alternativas | Razón |
+|----------|-------------|-------|
+| Contar ausencias con `result ? 0 : 1` | Mantener `result ? 1 : 0` | `readMedia` devuelve la data URL si el archivo existe; sumar ese valor convertía cada imagen encontrada en un «medio no encontrado». El nombre de la función ya expresaba la semántica correcta. |
+| Serializar imágenes como `<img>` (A) | Mantener `![alt](ruta)` con `%20` | El HTML entrecomillado admite espacios sin restricciones: elimina la clase entera de fallos de CommonMark, el encode/decode y la idempotencia que mantener. El nodo `image` ya parseaba `<img>`. |
+| Resolver contra la ruta del `.md` (B) | Directorio global en el renderer | Hace determinista la lectura al abrir: `dirname(docPath)` en main usa una sola fuente de verdad y elimina el fallback a workspace y el estado global entre pestañas. |
+| Guardar `docPath` en el editor (`DocContext`) | Contexto React / módulo global | Los node views reciben `editor`; el storage se fija antes de `setContent` y se actualiza antes de aplicar reemplazos, sin depender del árbol React de Tiptap ni de un global compartido entre pestañas. |
+| Codificar solo el espacio (`%20`) en Markdown legado | `encodeURI()` completo | `encodeURI` reescribiría `\`, `(`, `)` y `%`, rompiendo rutas absolutas Windows. El fallback `%20` solo cubre documentos antiguos ya guardados. |
+| No reescribir los `.md` ya guardados con espacios | Normalizar la ruta al abrir en `mdToHtml` | Transformar contenido del usuario de forma automática y silenciosa no está justificado: el chequeo tolerante evita el falso toast y la imagen se recupera volviéndola a insertar. |
+
+### Validaciones realizadas
+
+1. ✅ `npm run typecheck` — sin errores (`tsconfig.web.json` + `tsconfig.node.json`).
+2. ✅ `npm run build` — compilación exitosa (main + preload + renderer).
+3. ✅ Verificación funcional local con el código real compilado (scripts temporales):
+   - `htmlToMd()` real (turndown, 5/5): toda imagen sale como `<img>` —simple, con `width`/`align`, remota— y nunca como `![…](…)`.
+   - `materializeMedia()` real (4/4): `<img src="data:…">` → ruta relativa **sin** `%20`; `![alt](data:…)` legado → `%20`; idempotente al guardar de nuevo.
+   - Pipeline markdown-it + extracción + resolución `dirname(docPath)` (13/13): `<img>` con espacios se renderiza sin truncar; las líneas `!\[\](…)` no cuentan; `image-3.png` se detecta como `null`.
+4. ✅ Prueba de integración con la app real en modo dev (instancia aislada + CDP), importando `countMissingLocalMedia` desde Vite y ejecutándola contra el proceso principal real con el markdown real de `2. Importacion de datos.md`: **3 → 0** tras el fix del predicado; con una referencia inexistente añadida devuelve **1**.
+5. ✅ **E2E completo con la app real** (15/15, instancia aislada + copia temporal del documento):
+   - abre la nota desde Recientes y renderiza las 3 imágenes (`data:` resueltas desde disco);
+   - un evento `paste` con una imagen real la inserta en el editor (4 imágenes);
+   - **Ctrl+S no muestra el toast**, guarda las 4 como `<img>`, sin `![…](…)`, sin `data:` y con la ruta nueva sin `%20`;
+   - el asset se escribe en `<doc>.assets` y **al recargar la app y reabrir la nota se ven las 4 imágenes**;
+   - un segundo Ctrl+S no muestra toast y deja el archivo idéntico (idempotencia).
+   - Único `%20` encontrado: una línea heredada de un guardado anterior que sigue resolviendo correctamente.
+6. ⬜ Manual sugerido: repetir en una nota sin espacios como regresión.
+
+### Limitaciones conocidas
+
+- Un documento ya guardado por la versión anterior con la imagen convertida en texto plano (`!\[\](…)`) no se reescribe: esas imágenes hay que volver a insertarlas. Las rutas `%20` sí se siguen resolviendo por compatibilidad.
+- Las imágenes con `width`/`height`/`align` ya se guardaban como `<img>`; ahora también las simples. El `.md` muestra más HTML, a cambio de que los espacios nunca rompan la referencia.
+- «Guardar como» en otra carpeta no copia la carpeta `<doc>.assets` (limitación previa, no introducida por este cambio).
+- Si existieran a la vez `a%20b.png` y `a b.png` en un documento antiguo, prevalece la versión decodificada (`a b.png`); es el único caso de ambigüedad del reintento.
+
 
 
 ## P17 — Soporte Linux, corrector ortográfico y corrupción al guardar (2026-10-24)
