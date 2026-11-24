@@ -9,6 +9,9 @@ const api = {
   listFiles: (folderPath: string) => ipcRenderer.invoke('folder:listFiles', folderPath),
   readFile: (filePath: string) => ipcRenderer.invoke('file:read', filePath),
   readMedia: (filePath: string, docPath?: string) => ipcRenderer.invoke('file:readMedia', filePath, docPath),
+  openMedia: (filePath: string, docPath?: string) => ipcRenderer.invoke('file:openMedia', filePath, docPath),
+  showMediaInFolder: (filePath: string, docPath?: string) => ipcRenderer.invoke('file:showMediaInFolder', filePath, docPath),
+  copyMedia: (filePath: string, docPath?: string) => ipcRenderer.invoke('file:copyMedia', filePath, docPath),
   saveAsset: (args: { mdPath: string; fileName: string; dataBase64: string }) => ipcRenderer.invoke('file:saveAsset', args),
   writeFile: (filePath: string, content: string) => ipcRenderer.invoke('file:write', filePath, content),
   onUpdateStatus: (callback: (status: string, payload?: any) => void) => {

@@ -4164,6 +4164,65 @@ Dos fallos independientes:
 - «Guardar como» en otra carpeta no copia la carpeta `<doc>.assets` (limitación previa, no introducida por este cambio).
 - Si existieran a la vez `a%20b.png` y `a b.png` en un documento antiguo, prevalece la versión decodificada (`a b.png`); es el único caso de ambigüedad del reintento.
 
+---
+
+## P18 — Acciones sobre las imágenes (2026-11-24)
+
+### Estado
+
+✅ **Implementado y verificado en dev** — la barra de cada imagen ofrece ahora reemplazar, abrir en el visor, mostrar en el Explorador, copiar y eliminar, además de alinear, redimensionar y texto alternativo.
+
+### Qué se añadió
+
+Barra de la imagen (`ResizableImage`), tras un separador visual:
+
+| Acción | Comportamiento |
+|---|---|
+| ⟳ Reemplazar imagen | Abre el selector de archivos y sustituye el `src` (ya existía solo para imágenes rotas; ahora siempre disponible). |
+| ↗ Abrir en el visor | `shell.openPath` con la app predeterminada de Windows. |
+| 📂 Mostrar en el Explorador | `shell.showItemInFolder` con el archivo seleccionado. |
+| ⧉ Copiar imagen | `clipboard.writeImage` con el bitmap decodificado. |
+| 🗑 Eliminar imagen | Borra el nodo del documento (`deleteRange`); **no** borra el archivo del disco. |
+
+Las tres acciones de archivo (abrir, mostrar, copiar) solo se muestran para rutas locales existentes: no aparecen en imágenes remotas (`http`) ni en `data:` sin guardar. El placeholder de imagen faltante añade también **Eliminar**.
+
+### Diseño y seguridad
+
+- **Una sola resolución de rutas:** se extrajo `resolveMediaCandidates()` / `findMediaFile()` en `src/main/index.ts`, reutilizada por `file:readMedia` y por las tres operaciones nuevas. Normaliza `file://`, resuelve contra `dirname(docPath)` y mantiene los candidatos `%20`.
+- **Solo medios:** `findMediaFile()` exige extensión en `MEDIA_MIME` y existencia en disco antes de tocar el SO. Un `.exe` o una ruta arbitraria devuelve `false`; el renderer no puede lanzar ejecutables ni abrir rutas fuera de los tipos soportados.
+- **Copiar valida el bitmap:** `nativeImage.createFromPath()` + `isEmpty()` evita copiar «vacío» cuando el archivo no es una imagen (p. ej. un video), respondiendo `false`.
+- **Portabilidad de `file://`:** las URLs de archivo se convierten con `fileURLToPath()` — cubre `file:///C:/…`, UNC y POSIX `file:///home/…`. El recorte anterior por regex perdía la `/` inicial en POSIX, así que la ruta dejaba de ser absoluta y se resolvía contra la carpeta del documento.
+- **Eliminar no toca el disco:** el asset puede seguir referenciado por otra nota o recuperarse; borrar archivos desde el editor sería destructivo e irreversible.
+
+### Archivos
+
+| Archivo | Cambio |
+|---|---|
+| `src/main/index.ts` | `resolveMediaCandidates()` (con `fileURLToPath`) y `findMediaFile()`; handlers `file:openMedia`, `file:showMediaInFolder`, `file:copyMedia`; `file:readMedia` los reutiliza. |
+| `src/preload/index.ts` | `openMedia`, `showMediaInFolder`, `copyMedia`. |
+| `src/renderer/src/env.d.ts` | Tipos de las tres APIs. |
+| `src/renderer/src/extensions/ResizableImage.tsx` | Botones nuevos, `getPos` para eliminar, `showToast` en fallos/copiado, Eliminar en el placeholder. |
+| `src/renderer/src/App.css` | Separador de la barra y estilo de la acción destructiva. |
+
+### Validaciones realizadas
+
+1. ✅ `npm run typecheck` — sin errores.
+2. ✅ `npm run build` — compilación exitosa.
+3. ✅ **E2E con la app real** (22/22, instancia aislada + copia temporal del documento de 4 imágenes):
+   - la barra de cada imagen local muestra 10 acciones (las 5 previas + las 5 nuevas);
+   - `copyMedia` de un asset real → `true`; `.exe`, archivo inexistente o extensión no soportada → `false`;
+   - `openMedia` / `showMediaInFolder` sobre `.exe` o inexistente → `false`;
+   - **Eliminar** quita el nodo (4 → 3), el `.md` guardado referencia 3 imágenes, el asset eliminado **sigue en disco** y al reabrir quedan 3;
+   - guardar no reintroduce `data:` ni dispara el toast de medios no encontrados.
+4. ✅ Normalización de `file://` en el proceso principal real (6/6): `file:///C:/…`, `file://C:/…`, `file:///C:/…` con `%20`, ruta relativa con `%20` legada y ruta relativa normal devuelven la data URL; copiar desde un `file://` con `%20` → `true`. En POSIX, `fileURLToPath()` devuelve `/home/…` (verificado con la variante `{ windows: false }` de Node).
+5. ⬜ Manual sugerido: abrir una imagen en el visor y en el Explorador (la prueba automatizada evita lanzar apps del sistema); probar Reemplazar sobre una imagen existente.
+
+### Limitaciones conocidas
+
+- Reemplazar una imagen materializada guarda un asset nuevo (`image-N.png`) al guardar; el archivo anterior queda huérfano en `<doc>.assets`. Limpiar huérfanos requiere una decisión de producto aparte.
+- Las acciones de archivo no aplican a videos (se pidieron para fotos).
+- «Abrir» y «Mostrar en el Explorador» dependen de las apps/asociaciones de Windows.
+
 
 
 ## P17 — Soporte Linux, corrector ortográfico y corrupción al guardar (2026-10-24)

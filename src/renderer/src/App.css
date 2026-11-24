@@ -1967,6 +1967,17 @@ body {
   background: var(--accent);
   color: #fff;
 }
+.image-toolbar-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 3px;
+  background: var(--border);
+}
+.image-toolbar-btn-danger:hover {
+  background: #e5484d;
+  color: #fff;
+  border-color: #e5484d;
+}
 
 /* Resize handles */
 .resize-handle {

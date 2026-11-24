@@ -1,7 +1,8 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, session, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, dialog, Menu, session, shell, clipboard, nativeImage } from 'electron'
 import { join, basename, extname, dirname, isAbsolute, resolve } from 'path'
+import { fileURLToPath } from 'url'
 import { readFile, writeFile, readdir, mkdir, rename, copyFile, unlink, access } from 'fs/promises'
-import { constants as fsConstants } from 'fs'
+import { constants as fsConstants, existsSync } from 'fs'
 import { autoUpdater } from 'electron-updater'
 import { findManualUpdate, isAppImageRun, type GitHubRelease } from './manualUpdate'
 import { authorizePath, assertFileAllowed, getWorkspaceFolder, isMarkdownPath, isMoveAllowed, isSafeName, isValidPathInput, setWorkspaceFolder } from './paths'
@@ -323,10 +324,24 @@ const MEDIA_MIME: Record<string, string> = {
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogg': 'video/ogg', '.mov': 'video/quicktime'
 }
 
-ipcMain.handle('file:readMedia', async (_event, filePath: unknown, docPath?: unknown) => {
-  if (typeof filePath !== 'string' || !filePath.trim()) return null
-  // Normaliza file:///C:/... y file://C:/... a C:/... (rutas absolutas Windows)
-  let p = filePath.trim().replace(/^file:\/\/\/?/, '')
+// Resuelve la ruta en disco de un medio referenciado desde el documento:
+// normaliza file:// (válido en Windows y POSIX), resuelve las relativas contra
+// la carpeta del .md (docPath) o, en su defecto, contra el workspace, y
+// devuelve los candidatos a probar (%20 decodificado primero, literal después
+// para documentos antiguos).
+function resolveMediaCandidates(filePath: unknown, docPath?: unknown): string[] {
+  if (typeof filePath !== 'string' || !filePath.trim()) return []
+  let p = filePath.trim()
+  if (/^file:\/\//i.test(p)) {
+    // fileURLToPath entiende file:///C:/... (Windows), UNC y file:///home/...
+    // (POSIX) sin perder la raíz. En Windows rechaza las rutas POSIX: ahí se
+    // mantiene el recorte anterior, que las trata como relativas.
+    try {
+      p = fileURLToPath(p)
+    } catch {
+      p = p.replace(/^file:\/\/\/?/, '')
+    }
+  }
   if (!isAbsolute(p)) {
     // docPath suele ser la ruta del .md activo: la base es su carpeta. Se
     // acepta también un directorio (llamadas antiguas) para no romper nada.
@@ -336,16 +351,28 @@ ipcMain.handle('file:readMedia', async (_event, filePath: unknown, docPath?: unk
     } else {
       base = getWorkspaceFolder()
     }
-    if (!base) return null
+    if (!base) return []
     p = resolve(base, p)
   }
+  if (p.includes('%20')) return [p.replace(/%20/g, ' '), p]
+  return [p]
+}
+
+// Primer candidato que existe en disco y tiene extensión de medio soportada.
+function findMediaFile(filePath: unknown, docPath?: unknown): string | null {
+  for (const candidate of resolveMediaCandidates(filePath, docPath)) {
+    if (!/^[^\x00]+$/.test(candidate)) continue
+    if (!MEDIA_MIME[extname(candidate).toLowerCase()]) continue
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
+ipcMain.handle('file:readMedia', async (_event, filePath: unknown, docPath?: unknown) => {
   // Los documentos antiguos guardaban el espacio como %20 en el destino de la
-  // imagen (CommonMark no admite espacios). Se decodifica para buscar en disco y,
-  // si no aparece, se reintenta con la ruta literal — cubre nombres con "%20"
-  // reales en el archivo. Los documentos nuevos usan la ruta con espacios tal cual.
-  const candidates = p.includes('%20') ? [p.replace(/%20/g, ' '), p] : [p]
-  for (const candidate of candidates) {
-    // eslint-disable-next-line no-control-regex -- se rechazan rutas con NUL a propósito
+  // imagen (CommonMark no admite espacios). resolveMediaCandidates ya devuelve
+  // la ruta decodificada primero y la literal después.
+  for (const candidate of resolveMediaCandidates(filePath, docPath)) {
     if (!/^[^\x00]+$/.test(candidate)) continue
     const mime = MEDIA_MIME[extname(candidate).toLowerCase()]
     if (!mime) continue
@@ -357,6 +384,34 @@ ipcMain.handle('file:readMedia', async (_event, filePath: unknown, docPath?: unk
     }
   }
   return null
+})
+
+// Acciones del editor sobre un medio local. Comparten la resolución de
+// file:readMedia, así que solo pueden operar sobre archivos de medio
+// existentes: ni ejecutables ni rutas arbitrarias del sistema.
+ipcMain.handle('file:openMedia', async (_event, filePath: unknown, docPath?: unknown) => {
+  const target = findMediaFile(filePath, docPath)
+  if (!target) return false
+  // shell.openPath devuelve '' cuando el SO pudo abrir el archivo.
+  return (await shell.openPath(target)) === ''
+})
+
+ipcMain.handle('file:showMediaInFolder', (_event, filePath: unknown, docPath?: unknown) => {
+  const target = findMediaFile(filePath, docPath)
+  if (!target) return false
+  shell.showItemInFolder(target)
+  return true
+})
+
+ipcMain.handle('file:copyMedia', (_event, filePath: unknown, docPath?: unknown) => {
+  const target = findMediaFile(filePath, docPath)
+  if (!target) return false
+  // nativeImage solo decodifica imágenes (los videos devuelven una vacía), así
+  // que copiar un video responde false en lugar de dejar el portapapeles roto.
+  const image = nativeImage.createFromPath(target)
+  if (image.isEmpty()) return false
+  clipboard.writeImage(image)
+  return true
 })
 
 // Escribe un medio embebido (base64) en la carpeta <doc>.assets junto al .md

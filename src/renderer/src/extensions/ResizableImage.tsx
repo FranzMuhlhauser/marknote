@@ -4,6 +4,7 @@ import { useCallback, useRef, useState, useEffect } from 'react'
 import { ensureNeighborParagraphs, ensureParagraphsAroundInsertedNode, atomBlockKeyboardShortcuts } from './blockNeighbors'
 import { useResolvedMediaSrc } from '../hooks/useMediaSrc'
 import { pickImageAsDataURL } from '../utils/fileUtils'
+import { showToast } from '../utils/tableParser'
 
 // Declara el comando setImage en la interface Commands (patrón del core: objeto
 // anidado bajo el nombre del nodo, que es lo que KeysWithTypeOf<Commands, object>
@@ -98,7 +99,7 @@ export const ResizableImage = Node.create({
   }
 })
 
-function ImageComponent({ node, updateAttributes }: any) {
+function ImageComponent({ node, updateAttributes, editor, getPos }: any) {
   const [showAltInput, setShowAltInput] = useState(false)
   const [altText, setAltText] = useState(node.attrs.alt || '')
   const [editingSize, setEditingSize] = useState(false)
@@ -130,6 +131,36 @@ function ImageComponent({ node, updateAttributes }: any) {
       if (url) updateAttributes({ src: url })
     })
   }, [updateAttributes])
+
+  // Acciones sobre el archivo local de la imagen (solo rutas locales existentes:
+  // las remotas y los data: no tienen archivo que abrir ni copiar).
+  const canManageLocalFile = isLocalPath && !mediaMissing
+
+  const handleOpenMedia = useCallback(() => {
+    window.api.openMedia(src, docPath ?? undefined).then(ok => {
+      if (!ok) showToast('No se pudo abrir la imagen')
+    })
+  }, [src, docPath])
+
+  const handleShowInFolder = useCallback(() => {
+    window.api.showMediaInFolder(src, docPath ?? undefined).then(ok => {
+      if (!ok) showToast('No se encontró la imagen en disco')
+    })
+  }, [src, docPath])
+
+  const handleCopyMedia = useCallback(() => {
+    window.api.copyMedia(src, docPath ?? undefined).then(ok => {
+      showToast(ok ? 'Imagen copiada al portapapeles' : 'No se pudo copiar la imagen')
+    })
+  }, [src, docPath])
+
+  // Elimina el nodo completo (no borra el archivo del disco).
+  const handleDelete = useCallback(() => {
+    if (typeof getPos !== 'function') return
+    const pos = getPos()
+    if (typeof pos !== 'number') return
+    editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run()
+  }, [editor, getPos, node.nodeSize])
 
   const handleRetryMedia = useCallback(() => {
     setLoadError(false)
@@ -200,6 +231,7 @@ function ImageComponent({ node, updateAttributes }: any) {
             <div className="media-missing-actions">
               <button className="toolbar-btn" onClick={handleReplaceMedia}>Reemplazar…</button>
               <button className="toolbar-btn" onClick={handleRetryMedia}>Reintentar</button>
+              <button className="toolbar-btn image-toolbar-btn-danger" onClick={handleDelete}>Eliminar</button>
             </div>
           </div>
         ) : (
@@ -251,6 +283,36 @@ function ImageComponent({ node, updateAttributes }: any) {
                 onClick={handleDoubleClick}
                 title="Texto alternativo"
               >🖉</button>
+              <span className="image-toolbar-sep" />
+              <button
+                className="image-toolbar-btn"
+                onClick={handleReplaceMedia}
+                title="Reemplazar imagen"
+              >⟳</button>
+              {canManageLocalFile && (
+                <>
+                  <button
+                    className="image-toolbar-btn"
+                    onClick={handleOpenMedia}
+                    title="Abrir en el visor"
+                  >↗</button>
+                  <button
+                    className="image-toolbar-btn"
+                    onClick={handleShowInFolder}
+                    title="Mostrar en el Explorador"
+                  >📂</button>
+                  <button
+                    className="image-toolbar-btn"
+                    onClick={handleCopyMedia}
+                    title="Copiar imagen"
+                  >⧉</button>
+                </>
+              )}
+              <button
+                className="image-toolbar-btn image-toolbar-btn-danger"
+                onClick={handleDelete}
+                title="Eliminar imagen"
+              >🗑</button>
             </div>
           </>
         )}
