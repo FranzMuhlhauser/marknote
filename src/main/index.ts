@@ -361,6 +361,7 @@ function resolveMediaCandidates(filePath: unknown, docPath?: unknown): string[] 
 // Primer candidato que existe en disco y tiene extensión de medio soportada.
 function findMediaFile(filePath: unknown, docPath?: unknown): string | null {
   for (const candidate of resolveMediaCandidates(filePath, docPath)) {
+    // eslint-disable-next-line no-control-regex -- se rechazan rutas con NUL a propósito
     if (!/^[^\x00]+$/.test(candidate)) continue
     if (!MEDIA_MIME[extname(candidate).toLowerCase()]) continue
     if (existsSync(candidate)) return candidate
@@ -373,6 +374,7 @@ ipcMain.handle('file:readMedia', async (_event, filePath: unknown, docPath?: unk
   // imagen (CommonMark no admite espacios). resolveMediaCandidates ya devuelve
   // la ruta decodificada primero y la literal después.
   for (const candidate of resolveMediaCandidates(filePath, docPath)) {
+    // eslint-disable-next-line no-control-regex -- se rechazan rutas con NUL a propósito
     if (!/^[^\x00]+$/.test(candidate)) continue
     const mime = MEDIA_MIME[extname(candidate).toLowerCase()]
     if (!mime) continue
